@@ -13,8 +13,15 @@ import smiles.lexer.Lexer.Token;
 import smiles.parser.Parser;
 import smiles.parser.Parser.ParseException;
 
+// Importaciones del Módulo Semántico e Identificación de Grupos
+import smiles.semantic.GroupDetector;
+import smiles.semantic.GroupResult;
+import smiles.semantic.SemanticAnalyzer;
+import smiles.semantic.SemanticAnalyzer.AnalysisResult;
+import smiles.semantic.SemanticAnalyzer.SemanticException;
+
 /**
- * Punto de entrada del compilador de SMILES.
+ * Punto de entrada principal del compilador de SMILES.
  */
 public final class Main {
 
@@ -26,23 +33,39 @@ public final class Main {
             System.err.println("Uso: java -jar target/smiles-compiler.jar \"<cadena SMILES>\"");
             System.exit(1);
         }
-        String smiles = args[0];
+
+        String smiles = args;
         System.out.println("Entrada SMILES: " + smiles);
 
         try {
+            // Fase 1: Análisis Léxico
             List<Token> tokens = new Lexer(smiles).tokenize();
             printTokens(tokens);
 
+            // Fase 2: Análisis Sintáctico (AST)
             Molecule ast = new Parser(tokens).parse();
             printSyntaxOk(ast);
 
+            // Fase 3: Grafo Molecular
             MolecularGraph graph = GraphBuilder.build(ast);
             printGraph(graph);
+
+            // Fase 4: Análisis Semántico Molecular (Integrante 2)
+            AnalysisResult analysisResult = SemanticAnalyzer.validate(graph);
+            printSemanticOk(analysisResult);
+
+            // Fase 5: Identificación de Grupos Funcionales Joback (Integrante 2)
+            GroupResult groupResult = GroupDetector.detect(graph, analysisResult);
+            printGroups(groupResult);
+
         } catch (LexicalException e) {
             printError(smiles, e.getMessage(), e.getPosition());
             System.exit(1);
         } catch (ParseException e) {
             printError(smiles, e.getMessage(), e.getPosition());
+            System.exit(1);
+        } catch (SemanticException e) {
+            System.err.println("\n[ERROR SEMÁNTICO] " + e.getMessage());
             System.exit(1);
         }
     }
@@ -71,12 +94,10 @@ public final class Main {
         System.out.println(AstPrinter.print(ast));
     }
 
-    // Numeramos átomos y columnas desde 1 para que coincida con la salida de las fases anteriores
     private static void printGraph(MolecularGraph graph) {
         System.out.println();
         System.out.println("== Fase 3: grafo molecular ==");
         System.out.println(graph.atoms().size() + " átomos, " + graph.bonds().size() + " enlaces");
-
         System.out.println();
         System.out.println("Átomos (nodos):");
         System.out.printf("%-6s %-9s %-8s %-6s %-11s %s%n",
@@ -108,16 +129,31 @@ public final class Main {
         }
     }
 
-    // Formato corto para imprimir el átomo, ej: "O3"
+    private static void printSemanticOk(AnalysisResult analysisResult) {
+        System.out.println();
+        System.out.println("== Fase 4: análisis semántico molecular ==");
+        System.out.println("Estructura semánticamente válida.");
+        System.out.println("Cálculo de Hidrógenos Implícitos (H_implícitos = Valencia_Máx - Σ_órdenes):");
+        analysisResult.getImplicitHydrogens().forEach((atomIdx, hCount) -> 
+            System.out.printf("  - Átomo %d: %d H implícito(s)%n", atomIdx + 1, hCount)
+        );
+    }
+
+    private static void printGroups(GroupResult groupResult) {
+        System.out.println();
+        System.out.println("== Fase 5: identificación de grupos funcionales (Joback) ==");
+        System.out.println(groupResult.toString());
+    }
+
     private static String label(MolecularGraph.Atom a) {
         return a.element() + (a.index() + 1);
     }
 
-    // Imprime el mensaje y marca la columna del error con '^'
     private static void printError(String input, String message, int position) {
         System.err.println();
         System.err.println(message);
         System.err.println("  " + input);
         System.err.println("  " + " ".repeat(position) + "^");
     }
+}
 }
