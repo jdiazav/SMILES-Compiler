@@ -10,11 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Reconocedor de Grupos Funcionales
- * 
- * Recorre el MolecularGraph e identifica la frecuencia de cada grupo funcional
- * de Joback utilizando los hidrógenos implícitos calculados por el SemanticAnalyzer
- * y la inspección de enlaces.
+ * Reconocedor de Grupos Funcionales y Generador del Contrato de Joback.
  */
 public final class GroupDetector {
 
@@ -23,124 +19,158 @@ public final class GroupDetector {
     }
 
     /**
-     * Detecta los grupos funcionales presentes en la molécula y retorna sus frecuencias.
-     *
-     * @param graph El grafo molecular.
-     * @param analysisResult El resultado del análisis semántico (con hidrógenos implícitos).
-     * @return Map<JobackGroup, Integer> Mapa con la frecuencia de cada grupo identificado.
+     * @throws SemanticAnalyzer.SemanticException Si la molécula contiene grupos o enlaces no soportados por Joback.
      */
-    public static Map<JobackGroup, Integer> detect(MolecularGraph graph, SemanticAnalyzer.AnalysisResult analysisResult) {
+    public static GroupResult detect(MolecularGraph graph, SemanticAnalyzer.AnalysisResult analysisResult) {
+        if (graph == null || analysisResult == null) {
+            throw new SemanticAnalyzer.SemanticException("Error Semántico: El grafo o el resultado semántico es nulo.");
+        }
+
+        // 1. Validar que no existan enlaces triples (#) en la molécula
+        validateNoTripleBonds(graph);
+
         Map<JobackGroup, Integer> groupCounts = new EnumMap<>(JobackGroup.class);
         List<Atom> atoms = graph.getAtoms();
+        boolean[] processedAtoms = new boolean[atoms.size()];
 
+        // 2. Clasificar átomos
         for (int i = 0; i < atoms.size(); i++) {
             Atom atom = atoms.get(i);
             String symbol = atom.getSymbol().toUpperCase();
             int hImplicit = analysisResult.getImplicitHydrogensForAtom(i);
 
+            boolean recognized = false;
             switch (symbol) {
                 case "C":
-                    classifyCarbon(graph, i, hImplicit, groupCounts);
+                    recognized = classifyCarbon(graph, i, hImplicit, groupCounts, processedAtoms);
                     break;
 
                 case "O":
-                    classifyOxygen(graph, i, hImplicit, groupCounts);
+                    recognized = classifyOxygen(graph, i, hImplicit, groupCounts, processedAtoms);
                     break;
 
                 case "N":
-                    classifyNitrogen(graph, i, hImplicit, groupCounts);
+                    recognized = classifyNitrogen(graph, i, hImplicit, groupCounts, processedAtoms);
                     break;
 
                 default:
-                    // Otros elementos no mapeados a grupos de Joback
-                    break;
+                    // Elementos como F, Cl, Br, I, S, etc., no soportados en este alcance
+                    throw new SemanticAnalyzer.SemanticException(
+                        String.format("Grupo funcional no soportado para estimación por Joback: Elemento '%s' no implementado.", symbol)
+                    );
+            }
+
+            if (!recognized && !processedAtoms[i]) {
+                throw new SemanticAnalyzer.SemanticException(
+                    String.format("Grupo funcional no soportado para estimación por Joback: Átomo '%s' (Índice %d) con patrón de enlaces no reconocido.", symbol, i)
+                );
             }
         }
 
-        return groupCounts;
+        return new GroupResult(groupCounts);
     }
 
     /**
-     * Clasifica un átomo de Carbono.
+     * Valida que no haya enlaces triples en la molécula.
      */
-    private static void classifyCarbon(MolecularGraph graph, int atomIndex, int hImplicit, Map<JobackGroup, Integer> groupCounts) {
+    private static void validateNoTripleBonds(MolecularGraph graph) {
+        for (Atom atom : graph.getAtoms()) {
+            for (Bond b : graph.getBonds(atom.getIndex())) {
+                if (b.getOrder() == BondOrder.TRIPLE || Math.abs(b.getWeight() - 3.0) < 0.001) {
+                    throw new SemanticAnalyzer.SemanticException(
+                        "Grupo funcional no soportado para estimación por Joback: Se detectó un enlace triple '#'."
+                    );
+                }
+            }
+        }
+    }
+
+    private static boolean classifyCarbon(MolecularGraph graph, int atomIndex, int hImplicit, 
+                                          Map<JobackGroup, Integer> groupCounts, boolean[] processedAtoms) {
         List<Bond> bonds = graph.getBonds(atomIndex);
 
-        // 1. Verificar si es un Carbono Carbonílico (>C=O)
+        // A. Verificar si es un Carbono Carbonílico (>C=O)
         for (Bond b : bonds) {
             if (isDoubleBond(b)) {
                 Atom neighbor = b.getOtherAtom(atomIndex);
                 if ("O".equalsIgnoreCase(neighbor.getSymbol())) {
                     incrementGroup(groupCounts, JobackGroup.C_DOUBLE_O);
-                    return; // Registrado como >C=O
+                    processedAtoms[atomIndex] = true;
+                    processedAtoms[neighbor.getIndex()] = true; // Marcar el oxígeno del carbonilo
+                    return true;
                 }
             }
         }
 
-        // 2. Si solo tiene enlaces simples, clasificar por hidrógenos implícitos
+        // B. Si solo tiene enlaces simples
         if (allSingleBonds(bonds)) {
             switch (hImplicit) {
                 case 3:
                     incrementGroup(groupCounts, JobackGroup.CH3);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 case 2:
                     incrementGroup(groupCounts, JobackGroup.CH2);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 case 1:
                     incrementGroup(groupCounts, JobackGroup.CH);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 case 0:
                     incrementGroup(groupCounts, JobackGroup.C_QUAT);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 default:
-                    break;
+                    return false;
             }
         }
+
+        return false;
     }
 
-    /**
-     * Clasifica un átomo de Oxígeno.
-     */
-    private static void classifyOxygen(MolecularGraph graph, int atomIndex, int hImplicit, Map<JobackGroup, Integer> groupCounts) {
+    private static boolean classifyOxygen(MolecularGraph graph, int atomIndex, int hImplicit, 
+                                          Map<JobackGroup, Integer> groupCounts, boolean[] processedAtoms) {
+        // Si ya fue procesado como parte del grupo >C=O
+        if (processedAtoms[atomIndex]) {
+            return true;
+        }
+
         List<Bond> bonds = graph.getBonds(atomIndex);
 
-        // Si tiene un enlace doble con Carbono, el grupo >C=O ya fue contado en la clasificación del Carbono
-        for (Bond b : bonds) {
-            if (isDoubleBond(b)) {
-                Atom neighbor = b.getOtherAtom(atomIndex);
-                if ("C".equalsIgnoreCase(neighbor.getSymbol())) {
-                    return;
-                }
-            }
+        // Si es un alcohol / hidroxilo (-OH)
+        if (hImplicit == 1 && allSingleBonds(bonds)) {
+            incrementGroup(groupCounts, JobackGroup.OH);
+            processedAtoms[atomIndex] = true;
+            return true;
         }
 
-        // Si es un grupo hidroxilo (-OH)
-        if (hImplicit == 1) {
-            incrementGroup(groupCounts, JobackGroup.OH);
-        }
+        return false;
     }
 
-    /**
-     * Clasifica un átomo de Nitrógeno.
-     */
-    private static void classifyNitrogen(MolecularGraph graph, int atomIndex, int hImplicit, Map<JobackGroup, Integer> groupCounts) {
+    private static boolean classifyNitrogen(MolecularGraph graph, int atomIndex, int hImplicit, 
+                                            Map<JobackGroup, Integer> groupCounts, boolean[] processedAtoms) {
         List<Bond> bonds = graph.getBonds(atomIndex);
 
         if (allSingleBonds(bonds)) {
             switch (hImplicit) {
                 case 2:
                     incrementGroup(groupCounts, JobackGroup.NH2);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 case 1:
                     incrementGroup(groupCounts, JobackGroup.NH);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 case 0:
                     incrementGroup(groupCounts, JobackGroup.N_TERT);
-                    break;
+                    processedAtoms[atomIndex] = true;
+                    return true;
                 default:
-                    break;
+                    return false;
             }
         }
+        return false;
     }
 
     private static boolean isDoubleBond(Bond bond) {
