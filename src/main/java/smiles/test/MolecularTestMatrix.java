@@ -1,147 +1,177 @@
 package smiles.test;
 
-import smiles.ast.Ast;
-
+import smiles.ast.Ast.Molecule;
 import smiles.graph.GraphBuilder;
 import smiles.graph.MolecularGraph;
 import smiles.lexer.Lexer;
+import smiles.lexer.Lexer.LexicalException;
 import smiles.parser.Parser;
+import smiles.parser.Parser.ParseException;
 import smiles.semantic.GroupDetector;
 import smiles.semantic.GroupResult;
+import smiles.semantic.JobackEstimator;
 import smiles.semantic.JobackGroup;
 import smiles.semantic.SemanticAnalyzer;
+import smiles.semantic.SemanticAnalyzer.AnalysisResult;
+import smiles.semantic.SemanticAnalyzer.SemanticException;
 
 import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * Evalúa el pipeline de análisis molecular frente a la suite de pruebas obligatoria (Tabla 2):
- * - Metano (C)
- * - Etano (CC)
- * - Propano (CCC)
- * - Etanol (CCO)
- * - Propanol (CCCO)
- * - Acetona (CC(=O)C)
- * - Casos de Error Semántico (CCOO, C(=O)(=O), Enlaces triples #)
+ * Suite de pruebas integradora del pipeline completo (Fases 1 a 6).
+ *
+ * Recorre el pipeline real SMILES -> Lexer -> Parser -> AST -> Grafo -> Semántico ->
+ * Grupos -> Joback y valida:
+ *
+ * <ul>
+ *   <li>Las seis moléculas de la Tabla 2 (metano, etano, propano, etanol, propanol,
+ *       acetona): grupos funcionales y temperatura de ebullición estimada.</li>
+ *   <li>Casos que deben fallar, clasificados por la fase que realmente los rechaza:
+ *       errores léxicos (enlace triple '#', cloro 'Cl') y errores semánticos
+ *       (exceso de valencia en O y en C).</li>
+ * </ul>
+ *
+ * Es un {@code main} manual (sin dependencias de JUnit) que imprime PASS/FAIL.
  */
 public final class MolecularTestMatrix {
 
+    private static final double TB_TOLERANCE = 0.1; // K
+
     private static int totalTests = 0;
     private static int passedTests = 0;
-    private static int failedTests = 0;
+
+    private MolecularTestMatrix() {
+    }
 
     public static void main(String[] args) {
         System.out.println("======================================================================");
-        System.out.println("     MATRIZ DE PRUEBAS DE ESTRUCTURAS MOLECULARES");
+        System.out.println("     MATRIZ DE PRUEBAS DE ESTRUCTURAS MOLECULARES (Fases 1-6)");
         System.out.println("======================================================================\n");
 
-        // 1. PRUEBAS DE MOLÉCULAS VÁLIDAS (TABLA 2)
-        testValidMolecule("Metano", "C", Map.of(JobackGroup.CH3, 1));
-        testValidMolecule("Etano", "CC", Map.of(JobackGroup.CH3, 2));
-        testValidMolecule("Propano", "CCC", Map.of(JobackGroup.CH3, 2, JobackGroup.CH2, 1));
-        testValidMolecule("Etanol", "CCO", Map.of(JobackGroup.CH3, 1, JobackGroup.CH2, 1, JobackGroup.OH, 1));
-        testValidMolecule("Propanol", "CCCO", Map.of(JobackGroup.CH3, 1, JobackGroup.CH2, 2, JobackGroup.OH, 1));
-        testValidMolecule("Acetona", "CC(=O)C", Map.of(JobackGroup.CH3, 2, JobackGroup.C_DOUBLE_O, 1));
+        // 1. Moléculas válidas de la Tabla 2: grupos esperados y Tb esperada (K).
+        testValid("Metano", "C", Map.of(JobackGroup.CH3, 1), 221.78);
+        testValid("Etano", "CC", Map.of(JobackGroup.CH3, 2), 245.36);
+        testValid("Propano", "CCC", Map.of(JobackGroup.CH3, 2, JobackGroup.CH2, 1), 268.24);
+        testValid("Etanol", "CCO",
+                Map.of(JobackGroup.CH3, 1, JobackGroup.CH2, 1, JobackGroup.OH, 1), 337.54);
+        testValid("Propanol", "CCCO",
+                Map.of(JobackGroup.CH3, 1, JobackGroup.CH2, 2, JobackGroup.OH, 1), 360.42);
+        testValid("Acetona", "CC(=O)C",
+                Map.of(JobackGroup.CH3, 2, JobackGroup.C_DOUBLE_O, 1), 322.11);
 
-        // 2. PRUEBAS DE CASOS CON ERROR SEMÁNTICO
-        testSemanticError("Peróxido Invalido / Valencia", "CCOO", "Exceso de valencia u oxígenos no soportados");
-        testSemanticError("Dioxeno Invalido", "C(=O)(=O)", "Exceso de valencia en Carbono o patrón no soportado");
-        testSemanticError("Alquino / Enlace Triple", "C#C", "Enlace triple # no soportado por Joback");
-        testSemanticError("Halógeno No Soportado", "CCl", "Elemento Cl no soportado por Joback");
+        System.out.println();
 
-        // RESUMEN FINAL DE LA MATRIZ DE PRUEBAS
+        // 2. Casos de error, cada uno etiquetado con la fase que lo detecta realmente.
+        testError("Exceso de valencia en O", "C=O=C", Phase.SEMANTIC);
+        testError("Exceso de valencia en C", "C(C)(C)(C)(C)C", Phase.SEMANTIC);
+        testError("Enlace triple '#'", "C#C", Phase.LEXICAL);
+        testError("Halógeno 'Cl'", "CCl", Phase.LEXICAL);
+
         System.out.println("\n======================================================================");
-        System.out.printf(" RESUMEN FINAL: %d/%d Pruebas Exitosas (%.1f%%)\n",
-                passedTests, totalTests, (passedTests * 100.0 / totalTests));
+        System.out.printf(" RESUMEN FINAL: %d/%d pruebas exitosas (%.1f%%)%n",
+                passedTests, totalTests, totalTests == 0 ? 0.0 : (passedTests * 100.0 / totalTests));
         System.out.println("======================================================================");
+
+        if (passedTests != totalTests) {
+            System.exit(1);
+        }
+    }
+
+    private enum Phase {
+        LEXICAL, SYNTACTIC, SEMANTIC
     }
 
     /**
-     * Prueba una molécula válida verificando que sus grupos detectados coincidan exactamente con lo esperado.
+     * Ejecuta el pipeline completo sobre una molécula válida y comprueba sus grupos y su Tb.
      */
-    private static void testValidMolecule(String name, String smiles, Map<JobackGroup, Integer> expectedGroups) {
+    private static void testValid(String name, String smiles,
+                                  Map<JobackGroup, Integer> expectedGroups, double expectedTb) {
         totalTests++;
-        System.out.printf("[PRUEBA %d] %s (SMILES: \"%s\") -> ", totalTests, name, smiles);
-
+        System.out.printf("[PRUEBA %d] %s (\"%s\") -> ", totalTests, name, smiles);
         try {
-            // Pipeline completo: SMILES -> Lexer -> Parser -> AST -> Grafo -> Semántico -> Grupos
-            Lexer lexer = new Lexer(smiles);
-            Parser parser = new Parser(lexer);
-            Ast.Chain chain = parser.parseChain();
+            Molecule ast = new Parser(new Lexer(smiles).tokenize()).parse();
+            MolecularGraph graph = GraphBuilder.build(ast);
+            AnalysisResult analysis = SemanticAnalyzer.validate(graph);
+            GroupResult groups = GroupDetector.detect(graph, analysis);
+            double tb = JobackEstimator.estimateTb(groups);
 
-            MolecularGraph graph = GraphBuilder.buildGraph(chain);
-            SemanticAnalyzer.AnalysisResult analysis = SemanticAnalyzer.validate(graph);
-            GroupResult result = GroupDetector.detect(graph, analysis);
+            boolean groupsOk = clean(groups.getGroupFrequencies()).equals(clean(expectedGroups));
+            boolean tbOk = Math.abs(tb - expectedTb) <= TB_TOLERANCE;
 
-            // Verificar equivalencia de mapa de grupos
-            if (matchesExpected(result.getGroupFrequencies(), expectedGroups)) {
+            if (groupsOk && tbOk) {
                 System.out.println("PASS");
-                System.out.println("   Resultado: " + formatMap(result.getGroupFrequencies()));
+                System.out.println("   Grupos: " + format(groups.getGroupFrequencies()));
+                System.out.printf("   Tb estimada: %.2f K%n", tb);
                 passedTests++;
             } else {
                 System.out.println("FAIL");
-                System.out.println("   Obtenido: " + formatMap(result.getGroupFrequencies()));
-                System.out.println("   Esperado: " + formatMap(expectedGroups));
-                failedTests++;
+                if (!groupsOk) {
+                    System.out.println("   Grupos obtenidos: " + format(groups.getGroupFrequencies()));
+                    System.out.println("   Grupos esperados: " + format(expectedGroups));
+                }
+                if (!tbOk) {
+                    System.out.printf("   Tb obtenida: %.2f K, esperada: %.2f K%n", tb, expectedTb);
+                }
             }
         } catch (Exception e) {
-            System.out.println("FAIL - Excepción inesperada");
-            System.out.println("   Mensaje: " + e.getMessage());
-            failedTests++;
+            System.out.println("FAIL - excepción inesperada");
+            System.out.println("   " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
     /**
-     * Prueba una molécula que DEBE fallar en el análisis semántico o detector de grupos.
+     * Comprueba que una molécula inválida falle en la fase esperada.
      */
-    private static void testSemanticError(String name, String smiles, String expectedReason) {
+    private static void testError(String name, String smiles, Phase expectedPhase) {
         totalTests++;
-        System.out.printf("[PRUEBA %d - ERROR] %s (SMILES: \"%s\") -> ", totalTests, name, smiles);
-
+        System.out.printf("[PRUEBA %d - ERROR] %s (\"%s\") -> ", totalTests, name, smiles);
         try {
-            Lexer lexer = new Lexer(smiles);
-            Parser parser = new Parser(lexer);
-            Ast.Chain chain = parser.parseChain();
-
-            MolecularGraph graph = GraphBuilder.buildGraph(chain);
-            SemanticAnalyzer.AnalysisResult analysis = SemanticAnalyzer.validate(graph);
+            Molecule ast = new Parser(new Lexer(smiles).tokenize()).parse();
+            MolecularGraph graph = GraphBuilder.build(ast);
+            AnalysisResult analysis = SemanticAnalyzer.validate(graph);
             GroupDetector.detect(graph, analysis);
 
-            // Si llega aquí, falló la prueba porque debía lanzar excepción
-            System.out.println("FAIL - Debía lanzar error semántico y no lo hizo");
-            failedTests++;
-        } catch (SemanticAnalyzer.SemanticException e) {
-            System.out.println("PASS - Error Capturado Correctamente");
-            System.out.println("   Excepción capturada: \"" + e.getMessage() + "\"");
-            passedTests++;
+            System.out.println("FAIL - no lanzó error y debía fallar en fase " + expectedPhase);
+        } catch (LexicalException e) {
+            report(Phase.LEXICAL, expectedPhase, e.getMessage());
+        } catch (ParseException e) {
+            report(Phase.SYNTACTIC, expectedPhase, e.getMessage());
+        } catch (SemanticException e) {
+            report(Phase.SEMANTIC, expectedPhase, e.getMessage());
         } catch (Exception e) {
-            System.out.println("PASS - Error en fase previa");
-            System.out.println("   Excepción: \"" + e.getMessage() + "\"");
-            passedTests++;
+            System.out.println("FAIL - excepción inesperada: " + e.getClass().getSimpleName());
         }
     }
 
-    private static boolean matchesExpected(Map<JobackGroup, Integer> actual, Map<JobackGroup, Integer> expected) {
-        Map<JobackGroup, Integer> cleanActual = new EnumMap<>(JobackGroup.class);
-        actual.forEach((k, v) -> { if (v > 0) cleanActual.put(k, v); });
-
-        Map<JobackGroup, Integer> cleanExpected = new EnumMap<>(JobackGroup.class);
-        expected.forEach((k, v) -> { if (v > 0) cleanExpected.put(k, v); });
-
-        return cleanActual.equals(cleanExpected);
+    private static void report(Phase actual, Phase expected, String message) {
+        if (actual == expected) {
+            System.out.println("PASS - error en fase " + actual);
+            System.out.println("   " + message);
+            passedTests++;
+        } else {
+            System.out.println("FAIL - esperaba fase " + expected + " pero falló en " + actual);
+            System.out.println("   " + message);
+        }
     }
 
-    private static String formatMap(Map<JobackGroup, Integer> map) {
-        StringBuilder sb = new StringBuilder("{");
-        map.forEach((group, count) -> {
-            if (count > 0) {
-                sb.append(group.getCode()).append(": ").append(count).append(", ");
+    private static Map<JobackGroup, Integer> clean(Map<JobackGroup, Integer> map) {
+        Map<JobackGroup, Integer> result = new EnumMap<>(JobackGroup.class);
+        map.forEach((k, v) -> {
+            if (v != null && v > 0) {
+                result.put(k, v);
             }
         });
+        return result;
+    }
+
+    private static String format(Map<JobackGroup, Integer> map) {
+        StringBuilder sb = new StringBuilder("{");
+        clean(map).forEach((group, count) ->
+                sb.append(group.getCode()).append(": ").append(count).append(", "));
         if (sb.length() > 1) {
             sb.setLength(sb.length() - 2);
         }
-        sb.append("}");
-        return sb.toString();
+        return sb.append("}").toString();
     }
 }

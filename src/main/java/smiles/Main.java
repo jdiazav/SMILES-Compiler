@@ -1,6 +1,7 @@
 package smiles;
 
 import java.util.List;
+import java.util.Scanner;
 
 import smiles.ast.Ast.BondOrder;
 import smiles.ast.Ast.Molecule;
@@ -16,6 +17,8 @@ import smiles.parser.Parser.ParseException;
 // Importaciones del Módulo Semántico e Identificación de Grupos
 import smiles.semantic.GroupDetector;
 import smiles.semantic.GroupResult;
+import smiles.semantic.JobackEstimator;
+import smiles.semantic.JobackEstimator.Contribution;
 import smiles.semantic.SemanticAnalyzer;
 import smiles.semantic.SemanticAnalyzer.AnalysisResult;
 import smiles.semantic.SemanticAnalyzer.SemanticException;
@@ -29,14 +32,59 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        if (args.length != 1) {
-            System.err.println("Uso: java -jar target/smiles-compiler.jar \"<cadena SMILES>\"");
+        if (args.length > 1) {
+            System.err.println("Uso: java -jar target/smiles-compiler.jar [\"<cadena SMILES>\"]");
+            System.err.println("  - Con argumento: procesa esa molécula y termina.");
+            System.err.println("  - Sin argumento: modo interactivo (pide moléculas por teclado).");
             System.exit(1);
         }
 
-        String smiles = args;
-        System.out.println("Entrada SMILES: " + smiles);
+        if (args.length == 1) {
+            // Modo por argumento: procesa una sola molécula y termina.
+            boolean ok = compile(args[0]);
+            System.exit(ok ? 0 : 1);
+        } else {
+            // Modo interactivo: lee moléculas hasta recibir 'salir' o fin de entrada.
+            runInteractive();
+        }
+    }
 
+    /**
+     * Modo interactivo: solicita cadenas SMILES por teclado y las compila una a una,
+     * hasta que el usuario escriba 'salir'/'exit' o se cierre la entrada (Ctrl+D).
+     */
+    private static void runInteractive() {
+        System.out.println("Compilador de SMILES - modo interactivo");
+        System.out.println("Escribe una molécula (p. ej. CCO, CC(=O)C) y pulsa Enter.");
+        System.out.println("Escribe 'salir' para terminar.");
+
+        try (Scanner scanner = new Scanner(System.in)) {
+            while (true) {
+                System.out.print("\nSMILES> ");
+                if (!scanner.hasNextLine()) {
+                    System.out.println();
+                    break;
+                }
+                String line = scanner.nextLine().trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (line.equalsIgnoreCase("salir") || line.equalsIgnoreCase("exit")) {
+                    break;
+                }
+                compile(line);
+            }
+        }
+        System.out.println("¡Hasta luego!");
+    }
+
+    /**
+     * Ejecuta el pipeline completo (Fases 1 a 6) sobre una cadena SMILES.
+     *
+     * @return true si la molécula se compiló y estimó sin errores; false si falló alguna fase.
+     */
+    public static boolean compile(String smiles) {
+        System.out.println("Entrada SMILES: " + smiles);
         try {
             // Fase 1: Análisis Léxico
             List<Token> tokens = new Lexer(smiles).tokenize();
@@ -50,23 +98,27 @@ public final class Main {
             MolecularGraph graph = GraphBuilder.build(ast);
             printGraph(graph);
 
-            // Fase 4: Análisis Semántico Molecular (Integrante 2)
+            // Fase 4: Análisis Semántico Molecular
             AnalysisResult analysisResult = SemanticAnalyzer.validate(graph);
             printSemanticOk(analysisResult);
 
-            // Fase 5: Identificación de Grupos Funcionales Joback (Integrante 2)
+            // Fase 5: Identificación de Grupos Funcionales Joback
             GroupResult groupResult = GroupDetector.detect(graph, analysisResult);
             printGroups(groupResult);
 
+            // Fase 6: Estimación de la temperatura de ebullición (Joback)
+            printBoilingPoint(groupResult);
+
+            return true;
         } catch (LexicalException e) {
             printError(smiles, e.getMessage(), e.getPosition());
-            System.exit(1);
+            return false;
         } catch (ParseException e) {
             printError(smiles, e.getMessage(), e.getPosition());
-            System.exit(1);
+            return false;
         } catch (SemanticException e) {
             System.err.println("\n[ERROR SEMÁNTICO] " + e.getMessage());
-            System.exit(1);
+            return false;
         }
     }
 
@@ -134,7 +186,7 @@ public final class Main {
         System.out.println("== Fase 4: análisis semántico molecular ==");
         System.out.println("Estructura semánticamente válida.");
         System.out.println("Cálculo de Hidrógenos Implícitos (H_implícitos = Valencia_Máx - Σ_órdenes):");
-        analysisResult.getImplicitHydrogens().forEach((atomIdx, hCount) -> 
+        analysisResult.getImplicitHydrogens().forEach((atomIdx, hCount) ->
             System.out.printf("  - Átomo %d: %d H implícito(s)%n", atomIdx + 1, hCount)
         );
     }
@@ -143,6 +195,26 @@ public final class Main {
         System.out.println();
         System.out.println("== Fase 5: identificación de grupos funcionales (Joback) ==");
         System.out.println(groupResult.toString());
+    }
+
+    private static void printBoilingPoint(GroupResult groupResult) {
+        System.out.println();
+        System.out.println("== Fase 6: estimación de la temperatura de ebullición (Joback) ==");
+        System.out.println("Tb = 198.2 + Σ (Ni · Cb,i)  [K]");
+        System.out.println();
+        System.out.printf("%-26s %-4s %-10s %s%n", "Grupo", "Ni", "Cb,i (K)", "Ni·Cb,i (K)");
+        double contributions = 0.0;
+        for (Contribution c : JobackEstimator.breakdown(groupResult)) {
+            System.out.printf("%-26s %-4d %-10.2f %.2f%n",
+                    c.group().getCode(), c.count(), c.perGroup(), c.total());
+            contributions += c.total();
+        }
+        System.out.println("  " + "-".repeat(50));
+        System.out.printf("%-26s %-4s %-10s %.2f%n", "Término base", "", "", JobackEstimator.BASE_TB);
+        System.out.printf("%-26s %-4s %-10s %.2f%n", "Σ contribuciones", "", "", contributions);
+        System.out.println();
+        System.out.printf("Temperatura de ebullición estimada: Tb = %.2f K%n",
+                JobackEstimator.estimateTb(groupResult));
     }
 
     private static String label(MolecularGraph.Atom a) {
@@ -155,5 +227,4 @@ public final class Main {
         System.err.println("  " + input);
         System.err.println("  " + " ".repeat(position) + "^");
     }
-}
 }

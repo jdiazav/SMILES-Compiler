@@ -1,0 +1,226 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish]{babel}
+\usepackage{lmodern}
+\usepackage{amsmath}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true
+}
+
+\title{Compilador de SMILES para la estimación de la\\ temperatura de ebullición (método de Joback)}
+\author{%
+  Juan Diego Díaz Ávila \and
+  Laura Valentina Díaz Velandia \and
+  Daniela Peñaranda Jaime
+}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Este reporte describe de forma breve la estructura del compilador de un subconjunto del
+lenguaje SMILES, el flujo que sigue el programa a través de sus fases y algunos ejemplos
+prácticos de ejecución. El compilador interpreta una cadena SMILES, reconstruye la
+estructura molecular y estima su temperatura de ebullición mediante el método de
+contribución de grupos de Joback.
+\end{abstract}
+
+\section{Estructura del proyecto}
+
+El código fuente está organizado en paquetes dentro de \texttt{src/main/java/smiles/},
+donde cada carpeta corresponde a una responsabilidad del compilador:
+
+\begin{description}
+  \item[\texttt{lexer/}] \emph{Análisis léxico (Fase 1).} La clase \texttt{Lexer} recorre la
+    cadena de entrada y produce la lista de \emph{tokens} (átomos \texttt{C}, \texttt{O},
+    \texttt{N}; enlaces \texttt{-} y \texttt{=}; paréntesis), rechazando con un error léxico
+    cualquier símbolo fuera del alcance (anillos, aromáticos, enlace triple, halógenos, etc.).
+  \item[\texttt{parser/}] \emph{Análisis sintáctico (Fase 2).} La clase \texttt{Parser} es un
+    analizador descendente recursivo LL(1) que consume los tokens y construye el árbol de
+    sintaxis abstracta (AST), reportando errores sintácticos con la columna señalada.
+  \item[\texttt{ast/}] \emph{Representación del AST.} \texttt{Ast} define los nodos del árbol
+    (molécula, cadena, átomo, enlace, rama) y \texttt{AstPrinter} lo imprime como árbol de texto.
+  \item[\texttt{graph/}] \emph{Grafo molecular (Fase 3).} \texttt{GraphBuilder} transforma el
+    AST en un \texttt{MolecularGraph}, donde los átomos son nodos y los enlaces son aristas,
+    con utilidades para consultar vecinos, grado y suma de órdenes de enlace.
+  \item[\texttt{semantic/}] \emph{Análisis semántico y motor termodinámico (Fases 4 a 6).}
+    \texttt{SemanticAnalyzer} valida conectividad y valencias y calcula los hidrógenos
+    implícitos; \texttt{GroupDetector}, junto con \texttt{GroupResult} y \texttt{JobackGroup},
+    identifica y cuenta los grupos funcionales; \texttt{JobackEstimator} aplica la ecuación
+    de Joback para estimar la temperatura de ebullición.
+  \item[\texttt{test/}] \emph{Pruebas.} \texttt{MolecularTestMatrix} ejecuta el pipeline
+    completo sobre las moléculas de prueba y los casos de error, e imprime un resumen
+    PASS/FAIL.
+\end{description}
+
+\section{Flujo del programa}
+
+El programa encadena seis fases. La salida de cada una alimenta a la siguiente, y un fallo
+en cualquier fase detiene el proceso con un mensaje de error.
+
+\begin{enumerate}
+  \item \textbf{Análisis léxico:} \texttt{Lexer.tokenize()} convierte la cadena SMILES en
+    una lista de tokens.
+  \item \textbf{Análisis sintáctico:} \texttt{Parser.parse()} construye el AST
+    (\texttt{Molecule}).
+  \item \textbf{Grafo molecular:} \texttt{GraphBuilder.build(ast)} produce el
+    \texttt{MolecularGraph}.
+  \item \textbf{Análisis semántico:} \texttt{SemanticAnalyzer.validate(graph)} verifica
+    conectividad y valencias (C$=4$, O$=2$, N$=3$) y calcula los hidrógenos implícitos
+    mediante $H = \text{Valencia}_{\max} - \sum \text{órdenes}$.
+  \item \textbf{Grupos funcionales:} \texttt{GroupDetector.detect(graph, análisis)}
+    clasifica cada átomo en un grupo de Joback y cuenta sus apariciones.
+  \item \textbf{Temperatura de ebullición:} \texttt{JobackEstimator.estimateTb(grupos)}
+    aplica
+    \[
+      T_b = 198.2 + \sum_i N_i \cdot C_{b,i} \quad [\mathrm{K}]
+    \]
+    donde $N_i$ es el número de apariciones del grupo $i$ y $C_{b,i}$ su contribución.
+\end{enumerate}
+
+Las contribuciones $C_{b,i}$ (en K) provienen de la tabla original de Joback y Reid (1987):
+
+\begin{center}
+\begin{tabular}{lr}
+  \toprule
+  Grupo & $C_{b,i}$ (K) \\
+  \midrule
+  \texttt{-CH3} (metilo)            & 23.58 \\
+  \texttt{-CH2-} (metileno)         & 22.88 \\
+  \texttt{>CH-} (metino)            & 21.74 \\
+  \texttt{>C<} (carbono cuaternario)& 18.25 \\
+  \texttt{-OH} (hidroxilo)          & 92.88 \\
+  \texttt{>C=O} (carbonilo/cetona)  & 76.75 \\
+  \texttt{-NH2} (amina primaria)    & 73.23 \\
+  \texttt{>NH} (amina secundaria)   & 50.17 \\
+  \texttt{>N-} (amina terciaria)    & 11.74 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\section{Cómo usar}
+
+Tras compilar el proyecto con \texttt{mvn package}, el compilador se ejecuta de dos
+formas. La primera recibe la molécula como argumento y procesa una sola cadena:
+
+\begin{lstlisting}
+java -jar target/smiles-compiler.jar "CC(=O)C"
+\end{lstlisting}
+
+El SMILES va entre comillas porque los paréntesis y el \texttt{=} tienen significado en
+la terminal. La segunda forma es el modo interactivo: al ejecutar sin argumentos, el
+programa solicita moléculas por teclado una tras otra y termina cuando se escribe
+\texttt{salir}:
+
+\begin{lstlisting}
+java -jar target/smiles-compiler.jar
+
+SMILES> CCO
+...
+SMILES> salir
+\end{lstlisting}
+
+Por ejemplo, al ejecutar \texttt{java -jar target/smiles-compiler.jar CCO} (etanol), la
+salida recorre las seis fases y termina con la temperatura de ebullición estimada:
+
+\begin{lstlisting}
+Entrada SMILES: CCO
+== Fase 1: analisis lexico ==
+#    Tipo     Lexema  Columna
+1    ATOM     C       1
+2    ATOM     C       2
+3    ATOM     O       3
+4    EOF              4
+== Fase 2: analisis sintactico ==
+Sintaxis correcta. AST construido.
+== Fase 3: grafo molecular ==
+3 atomos, 2 enlaces (C1-C2, C2-O3)
+== Fase 4: analisis semantico molecular ==
+Hidrogenos implicitos: C1=3, C2=2, O3=1
+== Fase 5: identificacion de grupos funcionales (Joback) ==
+-CH3: 1, -CH2-: 1, -OH: 1
+== Fase 6: estimacion de la temperatura de ebullicion (Joback) ==
+Grupo   Ni   Cb,i (K)   Ni*Cb,i (K)
+-CH3    1    23.58      23.58
+-CH2-   1    22.88      22.88
+-OH     1    92.88      92.88
+Termino base + Sum contribuciones = 198.20 + 139.34
+Temperatura de ebullicion estimada: Tb = 337.54 K
+\end{lstlisting}
+
+Si la molécula es inválida, el compilador indica la fase y la columna del error. Por
+ejemplo, la entrada \texttt{CCX} produce \texttt{Error léxico en la columna 3: carácter
+no reconocido X}.
+
+\section{Ejemplos prácticos}
+
+\subsection{Etanol: \texttt{CCO}}
+
+\begin{itemize}
+  \item \textbf{Tokens:} \texttt{ATOM(C) ATOM(C) ATOM(O) EOF}.
+  \item \textbf{Grafo:} tres átomos y dos enlaces simples, C1--C2--O3.
+  \item \textbf{Hidrógenos implícitos:} C1 $=3$, C2 $=2$, O3 $=1$.
+  \item \textbf{Grupos:} \texttt{-CH3}$\times1$, \texttt{-CH2-}$\times1$, \texttt{-OH}$\times1$.
+  \item \textbf{Temperatura de ebullición:}
+    \[
+      T_b = 198.2 + 23.58 + 22.88 + 92.88 = 337.54 \;\mathrm{K}.
+    \]
+\end{itemize}
+
+\subsection{Acetona: \texttt{CC(=O)C}}
+
+El AST muestra el doble enlace dentro de la rama:
+
+\begin{lstlisting}
+Molecule
+    Chain
+      BranchedAtom
+        Atom C  [col 1]
+      Link
+        Bond SINGLE (implicito)
+        BranchedAtom
+          Atom C  [col 2]
+          Branch
+            Bond DOUBLE '='  [col 4]
+            Chain
+              BranchedAtom
+                Atom O  [col 5]
+      Link
+        Bond SINGLE (implicito)
+        BranchedAtom
+          Atom C  [col 7]
+\end{lstlisting}
+
+\begin{itemize}
+  \item \textbf{Grafo:} C1--C2, C2$=$O3, C2--C4.
+  \item \textbf{Hidrógenos implícitos:} C1 $=3$, C2 $=0$, O3 $=0$, C4 $=3$.
+  \item \textbf{Grupos:} \texttt{-CH3}$\times2$, \texttt{>C=O}$\times1$ (el carbono central
+    es carbonílico y consume el oxígeno).
+  \item \textbf{Temperatura de ebullición:}
+    \[
+      T_b = 198.2 + 2 \cdot 23.58 + 76.75 = 322.11 \;\mathrm{K}.
+    \]
+\end{itemize}
+
+\subsection{Casos de error}
+
+El compilador rechaza entradas inválidas en la fase correspondiente. Por ejemplo,
+\texttt{C\#C} (enlace triple) y \texttt{CCl} (cloro) se detienen en el análisis léxico,
+mientras que \texttt{C=O=C} (oxígeno con exceso de valencia) y \texttt{C(C)(C)(C)(C)C}
+(carbono con cinco enlaces) se rechazan en el análisis semántico.
+
+\end{document}
