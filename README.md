@@ -320,3 +320,17 @@ análisis semántico (valencia), y `C#C` y `CCl` en el análisis léxico.
 - Juan Diego Diaz Avila 
 - Laura Valentina Diaz Velandia
 - Daniela Peñaranda Jaime
+
+## Referencias
+
+- OpenSMILES Specification. https://opensmiles.org/opensmiles
+- Apodaca, R. (2020). SMILES Formal Grammar Revisited. Depth-First.
+  https://depth-first.com/articles/2020/12/21/smiles-formal-grammar-revisited/
+- Weininger, D. (1988). SMILES, a chemical language and information system. 1.
+  *J. Chem. Inf. Comput. Sci.*, 28(1), 31–36.
+- Aho, A. V., Lam, M. S., Sethi, R., & Ullman, J. D. (2006). *Compilers: Principles,
+  Techniques, and Tools* (2.ª ed.), secciones 3.3–3.4 (especificación y reconocimiento
+  de tokens), 4.4.2 (FIRST y FOLLOW) y 4.4.3 (LL(1)).
+- Rodríguez, A. Presentaciones del curso de Compiladores, Universidad Nacional de
+  Colombia: *Lexical Specifications* (expresiones regulares por clase de token, lexema
+  más largo, prioridad y regla de error).
