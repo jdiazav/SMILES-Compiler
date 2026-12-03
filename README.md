@@ -323,14 +323,21 @@ análisis semántico (valencia), y `C#C` y `CCl` en el análisis léxico.
 
 ## Referencias
 
+- Weininger, D. (1988). SMILES, a chemical language and information system. 1.
+  Introduction to methodology and encoding rules. *J. Chem. Inf. Comput. Sci.*, 28(1),
+  31–36. https://pubs.acs.org/jcisd8/article-abstract/28/1/31/1046122/SMILES-a-chemical-language-and-information-system?redirectedFrom=fulltext
 - OpenSMILES Specification. https://opensmiles.org/opensmiles
 - Apodaca, R. (2020). SMILES Formal Grammar Revisited. Depth-First.
   https://depth-first.com/articles/2020/12/21/smiles-formal-grammar-revisited/
-- Weininger, D. (1988). SMILES, a chemical language and information system. 1.
-  *J. Chem. Inf. Comput. Sci.*, 28(1), 31–36.
+- Joback, K. G., & Reid, R. C. (1987). Estimation of pure-component properties from
+  group-contributions. *Chemical Engineering Communications*, 57(1–6), 233–243.
+  https://www.tandfonline.com/doi/abs/10.1080/00986448708960487
 - Aho, A. V., Lam, M. S., Sethi, R., & Ullman, J. D. (2006). *Compilers: Principles,
-  Techniques, and Tools* (2.ª ed.), secciones 3.3–3.4 (especificación y reconocimiento
-  de tokens), 4.4.2 (FIRST y FOLLOW) y 4.4.3 (LL(1)).
+  Techniques, and Tools* (2.ª ed.). Addison-Wesley. Secciones 3.3–3.4 (especificación y
+  reconocimiento de tokens), 4.4.2 (FIRST y FOLLOW), 4.4.3 (LL(1)) y 5.3.1
+  (construcción de árboles sintácticos).
+- Gamma, E., Helm, R., Johnson, R., & Vlissides, J. (1994). *Design Patterns: Elements
+  of Reusable Object-Oriented Software*. Addison-Wesley. (Patrón Visitor del AST.)
 - Rodríguez, A. Presentaciones del curso de Compiladores, Universidad Nacional de
-  Colombia: *Lexical Specifications* (expresiones regulares por clase de token, lexema
-  más largo, prioridad y regla de error).
+  Colombia: *Lexical Specifications*, *Error handling*, *Abstract Syntax Trees and
+  Recursive Descent Parsing* y *Predictive Parsing* (FIRST, FOLLOW y tablas LL(1)).
